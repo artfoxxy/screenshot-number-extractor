@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>固定区域读数</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #efeae2;
+      --panel: #f7f3ec;
+      --ink: #1f1a14;
+      --muted: #6f675d;
+      --line: #ddd4c6;
+      --green: #0e6b52;
+      --clay: #c24e1d;
+      --amber: #8a5a12;
+      --red: #9d2c20;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; }
+    body {
+      font: 15px/1.45 "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    .app {
+      display: grid;
+      grid-template-columns: 332px 1fr;
+      min-height: 100%;
+    }
+    .side {
+      padding: 22px 20px 28px;
+      background: var(--panel);
+      border-right: 1px solid var(--line);
+      overflow: auto;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; letter-spacing: 0; }
+    .lead { margin: 0 0 18px; color: var(--muted); }
+    label { display: block; margin: 12px 0 6px; color: var(--muted); font-size: 13px; }
+    select, input[type="number"], input[type="text"] {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .row { display: flex; gap: 8px; }
+    .row button, .save, .nav button {
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 8px;
+      padding: 8px 12px;
+    }
+    .save {
+      width: 100%;
+      margin-top: 8px;
+      background: var(--green);
+      color: #f6fffb;
+      border-color: var(--green);
+    }
+    .save:disabled { opacity: 0.45; cursor: default; }
+    .nav { display: flex; gap: 8px; margin-top: 8px; }
+    .nav button { flex: 1; }
+    .file-name { margin: 8px 0 0; font-weight: 650; word-break: break-all; }
+    ul { list-style: none; margin: 8px 0 0; padding: 0; }
+    li {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+      padding: 8px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    li.selected { border-color: var(--green); }
+    li .meta { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+    li .reading { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+    li .reading.ok { color: var(--green); }
+    li .reading.review { color: var(--amber); }
+    li .reading.unreadable { color: var(--red); }
+    .ghost {
+      border: 0;
+      background: transparent;
+      color: var(--red);
+      padding: 4px;
+    }
+    .stage {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    canvas { cursor: crosshair; background: #fff; box-shadow: 0 10px 30px rgba(60, 40, 20, 0.08); touch-action: none; }
+    .banner {
+      display: none;
+      margin: 0 0 12px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f8e7e4;
+      color: var(--red);
+    }
+    .note { margin: 10px 0 0; color: var(--muted); font-size: 13px; word-break: break-all; }
+    code { font-family: "Cascadia Code", "Sarasa Mono SC", ui-monospace, monospace; font-size: 12px; }
+    @media (max-width: 800px) {
+      .app { grid-template-columns: 1fr; }
+      .stage { min-height: 70vh; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="side">
+      <h1>固定区域读数</h1>
+      <p class="lead">在数字上拖一个框。框住完整数字，四周留出少量空白，不要把单位和汉字框进去。</p>
+      <p id="banner" class="banner"></p>
+      <label for="image">图片</label>
+      <select id="image"></select>
+      <div class="nav">
+        <button id="prev" type="button">上一张</button>
+        <button id="next" type="button">下一张</button>
+      </div>
+      <p id="file-name" class="file-name"></p>
+      <label for="coords">坐标</label>
+      <select id="coords">
+        <option value="pixel">像素，截图分辨率相同</option>
+        <option value="ratio">比例，分辨率可能不同</option>
+      </select>
+      <label for="confidence">最低置信度</label>
+      <input id="confidence" type="number" min="0" max="100" step="1" value="60" />
+      <label>区域</label>
+      <ul id="regions"></ul>
+      <button id="save" class="save" type="button">保存区域</button>
+      <p id="saved" class="note"></p>
+      <p class="note">保存后在终端批量识别：</p>
+      <p id="command" class="note"></p>
+    </aside>
+    <main class="stage" id="stage">
+      <canvas id="canvas"></canvas>
+    </main>
+  </div>
+  <script>
+    const imageSelect = document.getElementById("image");
+    const coordsSelect = document.getElementById("coords");
+    const confidenceInput = document.getElementById("confidence");
+    const regionList = document.getElementById("regions");
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const banner = document.getElementById("banner");
+    const img = new Image();
+
+    let images = [];
+    let index = 0;
+    let coords = "pixel";
+    let regions = [];
+    let results = [];
+    let selected = -1;
+    let nameSerial = 1;
+    let drag = null;
+    let viewWidth = 1;
+    let viewHeight = 1;
+    let ticket = 0;
+    let command = "";
+
+    imageSelect.addEventListener("change", () => loadImage(Number(imageSelect.value)));
+    document.getElementById("prev").addEventListener("click", () => step(-1));
+    document.getElementById("next").addEventListener("click", () => step(1));
+    coordsSelect.addEventListener("change", () => convertAll(coordsSelect.value));
+    confidenceInput.addEventListener("change", () => recognize());
+    document.getElementById("save").addEventListener("click", save);
+    window.addEventListener("resize", () => layout());
+    window.addEventListener("keydown", onKey);
+
+    canvas.addEventListener("pointerdown", (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      const point = toNatural(event);
+      drag = { start: point, current: point };
+    });
+    canvas.addEventListener("pointermove", (event) => {
+      if (!drag) return;
+      drag.current = toNatural(event);
+      draw();
+    });
+    canvas.addEventListener("pointerup", (event) => {
+      if (!drag) return;
+      const box = normalizeRect(drag.start, drag.current);
+      drag = null;
+      if (box.width < 8 || box.height < 8) {
+        draw();
+        return;
+      }
+      regions.push(Object.assign({ name: nextName() }, storeOf(box, coords)));
+      selected = regions.length - 1;
+      renderList(true);
+      recognize();
+    });
+
+    regionList.addEventListener("input", (event) => {
+      const field = event.target.closest("input[data-name]");
+      if (!field) return;
+      regions[Number(field.dataset.name)].name = field.value;
+      draw();
+    });
+    regionList.addEventListener("click", (event) => {
+      const item = event.target.closest("li");
+      if (!item) return;
+      selected = Number(item.dataset.index);
+      if (event.target.closest("[data-delete]")) {
+        regions.splice(selected, 1);
+        results.splice(selected, 1);
+        selected = Math.min(selected, regions.length - 1);
+        renderList(false);
+        draw();
+        recognize();
+        return;
+      }
+      renderList(false);
+      draw();
+    });
+
+    async function boot() {
+      const meta = await fetch("/api/meta").then((response) => response.json());
+      images = meta.images || [];
+      command = meta.command || "";
+      document.getElementById("command").textContent = command;
+      coords = meta.regions && meta.regions.coords === "ratio" ? "ratio" : "pixel";
+      coordsSelect.value = coords;
+      regions = (meta.regions && meta.regions.regions) || [];
+      confidenceInput.value = meta.minConfidence ?? 60;
+      nameSerial = regions.length + 1;
+      imageSelect.replaceChildren();
+      images.forEach((name, imageIndex) => {
+        const option = document.createElement("option");
+        option.value = String(imageIndex);
+        option.textContent = name;
+        imageSelect.appendChild(option);
+      });
+      if (!images.length) {
+        showError("没有图片。");
+        return;
+      }
+      await loadImage(0);
+    }
+
+    function step(delta) {
+      if (!images.length) return;
+      loadImage((index + delta + images.length) % images.length);
+    }
+
+    function loadImage(next) {
+      index = next;
+      imageSelect.value = String(index);
+      document.getElementById("file-name").textContent = images[index] || "";
+      return new Promise((resolve) => {
+        img.onload = () => {
+          layout();
+          renderList(false);
+          recognize();
+          resolve();
+        };
+        img.onerror = () => {
+          showError("图片加载失败。");
+          resolve();
+        };
+        img.src = "/api/image?i=" + index;
+      });
+    }
+
+    function layout() {
+      if (!img.naturalWidth) return;
+      const stage = document.getElementById("stage");
+      if (stage.clientWidth < 40 || stage.clientHeight < 40) {
+        requestAnimationFrame(layout);
+        return;
+      }
+      const fit = Math.min(
+        (stage.clientWidth - 28) / img.naturalWidth,
+        (stage.clientHeight - 28) / img.naturalHeight
+      );
+      viewWidth = Math.max(1, Math.round(img.naturalWidth * fit));
+      viewHeight = Math.max(1, Math.round(img.naturalHeight * fit));
+      const dpr = window.devicePixelRatio || 1;
+      canvas.style.width = viewWidth + "px";
+      canvas.style.height = viewHeight + "px";
+      canvas.width = Math.round(viewWidth * dpr);
+      canvas.height = Math.round(viewHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+
+    function draw() {
+      if (!img.naturalWidth) return;
+      ctx.clearRect(0, 0, viewWidth, viewHeight);
+      ctx.drawImage(img, 0, 0, viewWidth, viewHeight);
+      regions.forEach((region, regionIndex) => {
+        const box = pixelsOf(region, coords);
+        const view = toView(box);
+        ctx.lineWidth = regionIndex === selected ? 3 : 2;
+        ctx.strokeStyle = regionIndex === selected ? "#0e6b52" : "#c24e1d";
+        ctx.strokeRect(view.x, view.y, view.width, view.height);
+        const reading = results[regionIndex];
+        const text = reading && reading.text ? region.name + " " + reading.text : region.name;
+        drawTag(text, view.x, view.y);
+      });
+      if (drag) {
+        const box = normalizeRect(drag.start, drag.current);
+        const view = toView(box);
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = "#0e6b52";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(view.x, view.y, view.width, view.height);
+        ctx.setLineDash([]);
+      }
+    }
+
+    function drawTag(text, x, y) {
+      ctx.font = "14px sans-serif";
+      const width = ctx.measureText(text).width + 10;
+      const top = y < 26 ? y + 4 : y - 24;
+      ctx.fillStyle = "rgba(31, 26, 20, 0.88)";
+      ctx.fillRect(x, top, width, 20);
+      ctx.fillStyle = "#fffaf4";
+      ctx.fillText(text, x + 5, top + 14);
+    }
+
+    function renderList(focusNew) {
+      regionList.replaceChildren();
+      regions.forEach((region, regionIndex) => {
+        const item = document.createElement("li");
+        item.dataset.index = String(regionIndex);
+        if (regionIndex === selected) item.classList.add("selected");
+        const name = document.createElement("input");
+        name.type = "text";
+        name.value = region.name;
+        name.dataset.name = String(regionIndex);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "ghost";
+        remove.dataset.delete = "1";
+        remove.textContent = "删除";
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const box = pixelsOf(region, coords);
+        meta.textContent = Math.round(box.x) + ", " + Math.round(box.y) + "  " + Math.round(box.width) + "×" + Math.round(box.height);
+        const reading = document.createElement("div");
+        const result = results[regionIndex];
+        reading.className = "reading " + (result ? result.status : "");
+        reading.textContent = result ? readingLabel(result) : "尚未识别";
+        item.append(name, remove, meta, reading);
+        regionList.appendChild(item);
+        if (focusNew && regionIndex === selected) name.focus();
+      });
+      document.getElementById("save").disabled = regions.length === 0;
+    }
+
+    function readingLabel(result) {
+      if (result.status === "unreadable" || !result.text) return "未识别";
+      const mark = result.status === "review" ? "，待核对" : "";
+      return result.text + "（置信度 " + result.confidence + mark + "）";
+    }
+
+    async function recognize() {
+      const my = ++ticket;
+      if (!regions.length || !img.naturalWidth) {
+        results = [];
+        renderList(false);
+        draw();
+        return;
+      }
+      showError("");
+      try {
+        const response = await fetch("/api/recognize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            index: index,
+            coords: coords,
+            regions: regions,
+            minConfidence: Number(confidenceInput.value)
+          })
+        });
+        const data = await response.json();
+        if (my !== ticket) return;
+        if (!response.ok) {
+          showError(data.error || "识别失败");
+          return;
+        }
+        results = data.readings || [];
+        renderList(false);
+        draw();
+      } catch (error) {
+        if (my !== ticket) return;
+        showError("识别请求失败");
+      }
+    }
+
+    async function save() {
+      showError("");
+      const response = await fetch("/api/regions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ coords: coords, regions: regions })
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        showError(data.error || "保存失败");
+        return;
+      }
+      document.getElementById("saved").textContent = "已写入 " + data.path;
+    }
+
+    function convertAll(next) {
+      if (next === coords) return;
+      if (img.naturalWidth) {
+        regions = regions.map((region) => {
+          const pixels = pixelsOf(region, coords);
+          return Object.assign({ name: region.name }, storeOf(pixels, next));
+        });
+      }
+      coords = next;
+      draw();
+      recognize();
+    }
+
+    function pixelsOf(region, mode) {
+      if (mode === "ratio") {
+        return {
+          x: region.x * img.naturalWidth,
+          y: region.y * img.naturalHeight,
+          width: region.width * img.naturalWidth,
+          height: region.height * img.naturalHeight
+        };
+      }
+      return { x: region.x, y: region.y, width: region.width, height: region.height };
+    }
+
+    function storeOf(box, mode) {
+      if (mode === "ratio") {
+        return {
+          x: round6(box.x / img.naturalWidth),
+          y: round6(box.y / img.naturalHeight),
+          width: round6(box.width / img.naturalWidth),
+          height: round6(box.height / img.naturalHeight)
+        };
+      }
+      return {
+        x: Math.round(box.x),
+        y: Math.round(box.y),
+        width: Math.round(box.width),
+        height: Math.round(box.height)
+      };
+    }
+
+    function toView(box) {
+      return {
+        x: box.x / img.naturalWidth * viewWidth,
+        y: box.y / img.naturalHeight * viewHeight,
+        width: box.width / img.naturalWidth * viewWidth,
+        height: box.height / img.naturalHeight * viewHeight
+      };
+    }
+
+    function toNatural(event) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: (event.clientX - rect.left) / rect.width * img.naturalWidth,
+        y: (event.clientY - rect.top) / rect.height * img.naturalHeight
+      };
+    }
+
+    function normalizeRect(start, current) {
+      const x = Math.min(start.x, current.x);
+      const y = Math.min(start.y, current.y);
+      return {
+        x: x,
+        y: y,
+        width: Math.abs(current.x - start.x),
+        height: Math.abs(current.y - start.y)
+      };
+    }
+
+    function nextName() {
+      const name = "读数" + nameSerial;
+      nameSerial += 1;
+      return name;
+    }
+
+    function round6(value) {
+      return Math.round(value * 1e6) / 1e6;
+    }
+
+    function onKey(event) {
+      const typing = event.target.closest("input, select, textarea");
+      if (typing) return;
+      if ((event.key === "Delete" || event.key === "Backspace") && selected >= 0) {
+        regions.splice(selected, 1);
+        results.splice(selected, 1);
+        selected = Math.min(selected, regions.length - 1);
+        renderList(false);
+        draw();
+        recognize();
+      } else if (event.key === "ArrowLeft") {
+        step(-1);
+      } else if (event.key === "ArrowRight") {
+        step(1);
+      }
+    }
+
+    function showError(message) {
+      banner.style.display = message ? "block" : "none";
+      banner.textContent = message || "";
+    }
+
+    boot();
+  </script>
+</body>
+</html>

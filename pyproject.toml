@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "digitshot"
+version = "0.1.0"
+description = "从电脑截图的固定区域识别带小数点的阿拉伯数字"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9",
+  "Pillow>=10.0",
+  "pytesseract>=0.3.10",
+]
+
+[project.scripts]
+digitshot = "digitshot.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["digitshot*"]
+
+[tool.setuptools.package-data]
+digitshot = ["picker.html"]

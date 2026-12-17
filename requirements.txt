@@ -1,0 +1,5 @@
+# 识别引擎还需要系统里的 tesseract 可执行文件，安装方式见 README。
+numpy>=1.26
+opencv-python-headless>=4.9
+Pillow>=10.0
+pytesseract>=0.3.10

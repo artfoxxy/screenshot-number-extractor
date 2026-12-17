@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+readings.csv
+readings.json
+*.grid.png
+*.overlay.png
+examples/overlay/
+debug-ocr/
